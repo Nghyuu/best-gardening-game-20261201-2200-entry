@@ -1,127 +1,101 @@
-// ui.js — HUD data helpers and the deterministic screenshot states.
-// ?shot=start|play|harvest|end&seed=1 renders a fixed garden so screenshots
-// are reproducible: the judge sees the same garden every time.
+// ui.js — UI state: toasts, overlays, particles, floating text, and the
+// screenshot debug hook that pre-seeds a lively scene from a URL param.
 
-import { CROPS } from './crops.js';
-import { newGarden, plantSeed, waterBed, nextDay, setMessage } from './garden.js';
+import { CROPS } from "./crops.js";
 
-// Read the ?shot= and &seed= query params (defaults: play, seed 1).
-export function shotParams() {
-  const q = new URLSearchParams(window.location.search);
-  return { shot: q.get('shot') || 'play', seed: Number(q.get('seed') || '1') || 1 };
-}
-
-// A tiny deterministic PRNG so shot gardens never depend on Math.random.
-function rng(seed) {
-  let s = seed >>> 0;
-  return () => {
-    s = (s * 1664525 + 1013904223) >>> 0;
-    return s / 4294967296;
-  };
-}
-
-// Build a garden that looks mid-game: crops at several stages, some thirsty,
-// some ripe, with a healthy coin purse. Used for ?shot=play.
-export function buildPlayGarden(seed) {
-  const g = newGarden();
-  g.coins = 86;
-  g.score = 420;
-  g.harvested = 6;
-  g.earned = 74;
-  g.planted = 9;
-  g.watered = 11;
-  g.day = 10; // Summer, day 3
-  g.selectedCrop = 'tomato';
-  g.tool = 'water';
-  const rand = rng(seed);
-  const plan = [
-    // bed index, crop id, progress, moisture
-    [0, 'radish', 1.0, 62],
-    [1, 'carrot', 0.62, 38],
-    [2, 'tomato', 0.4, 71],
-    [3, 'pumpkin', 0.18, 55],
-    [4, 'carrot', 1.0, 44],
-    [5, 'sunflower', 0.72, 29],
-    [6, 'tomato', 1.0, 58],
-    [7, 'radish', 0.3, 83],
-    [8, 'sunflower', 0.12, 66],
-    [9, 'pumpkin', 0.9, 22],
-    [10, 'tomato', 0.55, 47],
-    [11, null, 0, 52],
-  ];
-  for (const [idx, cropId, progress, moisture] of plan) {
-    const bed = g.beds[idx];
-    if (!cropId) continue;
-    bed.cropId = cropId;
-    bed.progress = progress;
-    bed.moisture = moisture + Math.floor(rand() * 6) - 3;
-  }
-  setMessage(g, 'Summer Day 3 — water the thirsty beds, harvest the ripe ones!');
-  g.messageTimer = 9999;
-  return g;
-}
-
-// ?shot=harvest: a garden full of ripe crops and a full basket.
-export function buildHarvestGarden(seed) {
-  const g = buildPlayGarden(seed);
-  g.day = 13; // Summer, day 6
-  g.coins = 124;
-  g.score = 860;
-  g.harvested = 14;
-  g.earned = 186;
-  const ripe = ['radish', 'carrot', 'tomato', 'pumpkin', 'sunflower', 'tomato'];
-  g.beds.forEach((bed, i) => {
-    if (i < 6) {
-      bed.cropId = ripe[i];
-      bed.progress = 1;
-      bed.moisture = 45 + i * 4;
-    } else if (i < 9) {
-      bed.progress = 0.6 + i * 0.05;
-    }
-  });
-  g.tool = 'harvest';
-  setMessage(g, 'So much ripe! Click a golden crop to harvest it.');
-  g.messageTimer = 9999;
-  return g;
-}
-
-// ?shot=end: the season summary after 28 days.
-export function buildEndGarden(seed) {
-  const g = buildPlayGarden(seed);
-  g.day = 28;
-  g.coins = 212;
-  g.score = 1640;
-  g.harvested = 31;
-  g.earned = 402;
-  g.spent = 168;
-  g.planted = 34;
-  g.watered = 52;
-  g.over = true;
-  setMessage(g, 'The season is over — see your harvest!');
-  return g;
-}
-
-// Build the garden + screen for a ?shot= value.
-export function gardenForShot(shot, seed) {
-  if (shot === 'start') return { garden: newGarden(), screen: 'title' };
-  if (shot === 'harvest') return { garden: buildHarvestGarden(seed), screen: 'play' };
-  if (shot === 'end') return { garden: buildEndGarden(seed), screen: 'end' };
-  return { garden: buildPlayGarden(seed), screen: 'play' };
-}
-
-// HUD helpers shared by render + input.
-export function seedAffordability(garden) {
-  return CROPS.map((c) => ({ ...c, afford: garden.coins >= c.cost }));
-}
-
-export function harvestSummary(garden) {
+export function createUiState() {
   return {
-    harvested: garden.harvested,
-    earned: garden.earned,
-    spent: garden.spent,
-    planted: garden.planted,
-    watered: garden.watered,
-    coins: garden.coins,
-    score: garden.score,
+    seedRows: [],
+    toolRows: [],
+    sellButton: null,
+    endDayButton: null,
   };
+}
+
+// ?shot=cover|planting|market|season pre-seeds a scene for screenshots.
+// Harmless in normal play: without the param the game starts fresh.
+export function applyShotHook(state) {
+  const params = new URLSearchParams(window.location.search);
+  const shot = params.get("shot");
+  if (!shot) return;
+  const { garden, weather, market } = state;
+  const plots = garden.plots;
+  const stageMap = { seed: 5, sprout: 20, leafy: 55, flower: 80, ripe: 100 };
+  function setCrop(plot, key, growth, opts = {}) {
+    plot.crop = {
+      key, growth, stage: growth >= 100 ? 4 : growth >= 75 ? 3 : growth >= 45 ? 2 : growth >= 15 ? 1 : 0,
+      watered: true, fertilised: !!opts.fert, pollinated: !!opts.bee,
+      ripeDays: 0, aphids: opts.aphids || 0, bees: opts.bee ? 1 : 0,
+    };
+    plot.moisture = 80;
+  }
+  const vineKeys = ["beans", "peas", "tomato", "grapes"];
+  const rootKeys = ["carrot", "radish"];
+  if (shot === "cover") {
+    garden.day = 5; garden.dayInSeason = 5; garden.seasonIndex = 1;
+    garden.coins = 47; garden.tank = 72; garden.compost = 3;
+    garden.seeds = { beans: 2, peas: 4, tomato: 1, grapes: 2, carrot: 3, radish: 5 };
+    garden.basket = { beans: 2, peas: 1, tomato: 0, grapes: 0, carrot: 3, radish: 2 };
+    garden.tool = "water";
+    const stages = [100, 80, 55, 20, 80, 100, 55, 5, 100, 55, 80, 20, 100, 80, 55, 20];
+    plots.forEach((p, i) => {
+      if (p.kind === "vine") setCrop(p, vineKeys[i % 4], stages[i], { fert: i % 3 === 0, bee: i % 5 === 0, aphids: i === 6 ? 2 : 0 });
+      else setCrop(p, rootKeys[i % 2], stages[i]);
+    });
+    weather.today = "sun";
+    weather.forecast = ["rain", "sun", "storm"];
+    state.mouse = { x: 560, y: 205 }; // can hovers over a terrace plot
+    state.message = { text: "Watering can in hand — click a plot to water.", t: 0 };
+  } else if (shot === "planting") {
+    garden.day = 2; garden.dayInSeason = 2; garden.seasonIndex = 0;
+    garden.coins = 31; garden.tank = 88;
+    garden.tool = "water";
+    garden.selectedSeed = "tomato";
+    const stages = [100, 55, 20, 5, 80, 55, 20, 5, 55, 20, 5, 80, 20, 5, 55, 20];
+    plots.forEach((p, i) => {
+      if (p.kind === "vine") setCrop(p, vineKeys[i % 4], stages[i]);
+      else setCrop(p, rootKeys[i % 2], stages[i]);
+    });
+    plots[2].weed = true;
+    weather.today = "rain";
+    weather.forecast = ["sun", "sun", "rain"];
+    // A splash of water droplets over the terrace plot; long-lived so
+    // they are still falling when the screenshot is taken.
+    for (let i = 0; i < 16; i++) {
+      state.particles.push({
+        x: 430 + Math.random() * 60, y: 150 + Math.random() * 40,
+        vx: (Math.random() - 0.5) * 10, vy: 8 + Math.random() * 12,
+        t: 0, life: 30, size: 3, color: "#4db2ff",
+      });
+    }
+    state.mouse = { x: 470, y: 160 }; // can hovers over the plot being watered
+  } else if (shot === "market") {
+    garden.day = 7; garden.dayInSeason = 7; garden.seasonIndex = 0;
+    garden.coins = 58; garden.tank = 45;
+    garden.basket = { beans: 4, peas: 3, tomato: 2, grapes: 1, carrot: 5, radish: 6 };
+    garden.seeds = { beans: 1, peas: 2, tomato: 0, grapes: 0, carrot: 2, radish: 3 };
+    const stages = [100, 100, 80, 55, 100, 80, 55, 20, 100, 80, 55, 20, 100, 80, 55, 20];
+    plots.forEach((p, i) => {
+      if (p.kind === "vine") setCrop(p, vineKeys[i % 4], stages[i]);
+      else setCrop(p, rootKeys[i % 2], stages[i]);
+    });
+    weather.today = "sun";
+    weather.forecast = ["sun", "rain", "sun"];
+    state.overlay = { type: "market" };
+  } else if (shot === "season") {
+    garden.day = 8; garden.dayInSeason = 1; garden.seasonIndex = 1;
+    garden.coins = 64; garden.tank = 90;
+    garden.basket = { beans: 1, peas: 0, tomato: 1, grapes: 0, carrot: 2, radish: 0 };
+    const stages = [80, 55, 20, 5, 55, 20, 5, 80, 20, 5, 55, 20, 80, 55, 20, 5];
+    plots.forEach((p, i) => {
+      if (p.kind === "vine") setCrop(p, vineKeys[i % 4], stages[i], { bee: i === 3 });
+      else setCrop(p, rootKeys[i % 2], stages[i]);
+    });
+    weather.today = "sun";
+    weather.forecast = ["sun", "sun", "rain"];
+    state.overlay = {
+      type: "day",
+      report: { grew: 7, ripened: 3, spoiled: 0, rained: true, storm: false },
+    };
+  }
 }

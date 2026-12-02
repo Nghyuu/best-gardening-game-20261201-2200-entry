@@ -1,107 +1,82 @@
-// crops.js — every crop the garden can grow: its cost, schedule, payout and
-// the art data render.js uses to draw it at each growth stage.
-// Stages: 0 seed, 1 sprout, 2 growing, 3 mature, 4 ripe. progress runs 0..1;
-// stage thresholds are shared so the garden logic stays in garden.js.
+// crops.js — crop definitions and growth rules for Verdant Spire.
+// Every crop is an original design for this tower greenhouse game.
 
-export const STAGE_NAMES = ['Seed', 'Sprout', 'Growing', 'Mature', 'Ripe'];
-export const STAGE_COUNT = 5;
+export const STAGE_NAMES = ["Seed", "Sprout", "Leafy", "Flowering", "Ripe"];
 
-// stageFor: progress fraction -> stage index (0..4)
-export function stageFor(progress) {
-  if (progress <= 0) return 0;
-  if (progress < 0.25) return 1;
-  if (progress < 0.55) return 2;
-  if (progress < 0.85) return 3;
-  return 4;
+// Growth points needed to reach ripe (100). Days to ripen assume watered daily.
+export const CROPS = {
+  beans: {
+    key: "beans", name: "Runner Beans", kind: "vine",
+    seedPrice: 4, sellPrice: 9, daysToRipe: 4,
+    seasons: ["spring", "summer"], color: "#3fae4a", fruitColor: "#7ed957",
+    leaf: "#2f9e3e", desc: "Climbs the trellis fast; loves warm days.",
+  },
+  peas: {
+    key: "peas", name: "Sweet Peas", kind: "vine",
+    seedPrice: 3, sellPrice: 7, daysToRipe: 3,
+    seasons: ["spring", "autumn"], color: "#57c465", fruitColor: "#b8e986",
+    leaf: "#43b04f", desc: "Quick and cheerful; bees adore its flowers.",
+  },
+  tomato: {
+    key: "tomato", name: "Tower Tomato", kind: "vine",
+    seedPrice: 6, sellPrice: 14, daysToRipe: 6,
+    seasons: ["summer"], color: "#e4572e", fruitColor: "#ff5a3c",
+    leaf: "#2e8b57", desc: "Slow, heavy, worth the wait. Summer only.",
+  },
+  grapes: {
+    key: "grapes", name: "Spire Grapes", kind: "vine",
+    seedPrice: 8, sellPrice: 18, daysToRipe: 7,
+    seasons: ["summer", "autumn"], color: "#7b5ea7", fruitColor: "#9b7ed9",
+    leaf: "#4c7a3f", desc: "The tower's prize crop. Ripens over a week.",
+  },
+  carrot: {
+    key: "carrot", name: "Carrots", kind: "root",
+    seedPrice: 3, sellPrice: 8, daysToRipe: 4,
+    seasons: ["spring", "autumn", "winter"], color: "#f08a24", fruitColor: "#ff9f43",
+    leaf: "#3e9e4d", desc: "Ground-bed staple; hardy in the cold.",
+  },
+  radish: {
+    key: "radish", name: "Radishes", kind: "root",
+    seedPrice: 2, sellPrice: 5, daysToRipe: 2,
+    seasons: ["spring", "summer", "autumn", "winter"], color: "#e84a7f", fruitColor: "#ff6b9d",
+    leaf: "#4caf50", desc: "Fastest coin in the tower. Two days, done.",
+  },
+};
+
+export const CROP_ORDER = ["beans", "peas", "tomato", "grapes", "carrot", "radish"];
+
+// Stage index (0..4) from growth points 0..100.
+export function stageOf(growth) {
+  if (growth >= 100) return 4;
+  if (growth >= 75) return 3;
+  if (growth >= 45) return 2;
+  if (growth >= 15) return 1;
+  return 0;
 }
 
-export const CROPS = [
-  {
-    id: 'radish',
-    name: 'Radish',
-    key: '1',
-    cost: 3,
-    value: 9,
-    growDays: 2,
-    waterNeed: 35, // moisture below this slows growth
-    color: '#e33e5f', // root colour
-    leaf: '#3f9e4d',
-    fruit: '#ff5a76',
-    desc: 'Fast & cheap. Ready in 2 days.',
-  },
-  {
-    id: 'carrot',
-    name: 'Carrot',
-    key: '2',
-    cost: 5,
-    value: 15,
-    growDays: 3,
-    waterNeed: 40,
-    color: '#ff8c2e',
-    leaf: '#2f8f3a',
-    fruit: '#ff9d45',
-    desc: 'Steady earner. Ready in 3 days.',
-  },
-  {
-    id: 'tomato',
-    name: 'Tomato',
-    key: '3',
-    cost: 9,
-    value: 28,
-    growDays: 4,
-    waterNeed: 50,
-    color: '#d92626',
-    leaf: '#2e7d32',
-    fruit: '#e53935',
-    desc: 'Juicy and thirsty. Ready in 4 days.',
-  },
-  {
-    id: 'sunflower',
-    name: 'Sunflower',
-    key: '4',
-    cost: 11,
-    value: 34,
-    growDays: 5,
-    waterNeed: 45,
-    color: '#f7c948',
-    leaf: '#3d8b40',
-    fruit: '#ffcf3d',
-    desc: 'Tall & golden. Ready in 5 days.',
-  },
-  {
-    id: 'pumpkin',
-    name: 'Pumpkin',
-    key: '5',
-    cost: 14,
-    value: 52,
-    growDays: 6,
-    waterNeed: 55,
-    color: '#ff7b1c',
-    leaf: '#2c7a2e',
-    fruit: '#ff8a2a',
-    desc: 'Slowest, richest. Ready in 6 days.',
-  },
-];
-
-export function cropById(id) {
-  return CROPS.find((c) => c.id === id) || null;
+// Daily growth points for one crop, given the day's conditions.
+export function dailyGrowth(crop, season, watered, fertilised, pollinated) {
+  const def = CROPS[crop.key];
+  let rate = 100 / def.daysToRipe;
+  if (!def.seasons.includes(season)) rate *= 0.65; // out of season: slow
+  else rate *= 1.25; // in season: bonus
+  if (!watered) rate *= 0.45; // thirsty plants crawl
+  if (fertilised) rate *= 1.5;
+  if (pollinated) rate *= 1.2;
+  return rate;
 }
 
-export function cropByKey(key) {
-  return CROPS.find((c) => c.key === key) || null;
+// Coins a harvested crop is worth (bees add one extra fruit).
+export function harvestValue(crop) {
+  const def = CROPS[crop.key];
+  let value = def.sellPrice;
+  if (crop.pollinated) value += Math.ceil(def.sellPrice * 0.5);
+  return value;
 }
 
-// SEASONS: 7 days each, 28 days a year. Growth multiplier + palette per season.
-export const SEASONS = [
-  { name: 'Spring', days: 7, growth: 1.1, sky: '#aee3f5', grass: '#79c95a', accent: '#ff8fb3' },
-  { name: 'Summer', days: 7, growth: 1.25, sky: '#8fd4ff', grass: '#5fb84a', accent: '#ffd23d' },
-  { name: 'Autumn', days: 7, growth: 0.9, sky: '#f5c98a', grass: '#a8a04a', accent: '#ff7b1c' },
-  { name: 'Winter', days: 7, growth: 0.55, sky: '#dfe9f2', grass: '#8fae7a', accent: '#7fb8ff' },
-];
-export const DAYS_PER_SEASON = 7;
-export const TOTAL_DAYS = 28;
-
-export function seasonForDay(day) {
-  const idx = Math.min(SEASONS.length - 1, Math.floor((day - 1) / DAYS_PER_SEASON));
-  return { season: SEASONS[idx], index: idx, dayInSeason: ((day - 1) % DAYS_PER_SEASON) + 1 };
+export function newCrop(key) {
+  return {
+    key, growth: 0, stage: 0, watered: false, fertilised: false,
+    pollinated: false, ripeDays: 0, aphids: 0, bees: 0,
+  };
 }

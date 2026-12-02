@@ -1,168 +1,171 @@
-// input.js — mouse + keyboard handling for Sprout & Season.
-// Converts canvas pixels to game coordinates and maps clicks/keys to actions.
+// input.js — mouse clicks and keyboard shortcuts for the tower garden.
 
-import { CROPS } from './crops.js';
-import { bedAt, BED_AREA, TOP_H, W, H } from './render.js';
-import { clickBed, nextDay, restartGarden, setMessage } from './garden.js';
-import { sfx, toggleMute, unlockAudio } from './audio.js';
+import { CROP_ORDER } from "./crops.js";
+import {
+  plantSeed, waterPlot, harvestPlot, clearWeed, spreadCompost,
+  releaseLadybug, squishAphid,
+} from "./garden.js";
+import { sfx } from "./audio.js";
+import { releaseLadybugVisual } from "./pests.js";
+import { sellBasket } from "./market.js";
 
-function canvasPos(canvas, event) {
-  const rect = canvas.getBoundingClientRect();
-  return {
-    x: ((event.clientX - rect.left) / rect.width) * W,
-    y: ((event.clientY - rect.top) / rect.height) * H,
-  };
+function inRect(x, y, r) {
+  return r && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
 }
 
-function shopCropAt(px, py) {
-  // seed shop rows: same geometry as render.js drawShop
-  const y0 = TOP_H + 12 + 66;
-  if (px < 20 || px > 244) return null;
-  for (let i = 0; i < CROPS.length; i++) {
-    const top = y0 + i * 70;
-    if (py >= top && py <= top + 62) return CROPS[i];
+function burst(state, x, y, color, n = 12) {
+  for (let i = 0; i < n; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const speed = 30 + Math.random() * 70;
+    state.particles.push({
+      x, y,
+      vx: Math.cos(a) * speed,
+      vy: Math.sin(a) * speed - 30,
+      t: 0, life: 0.6 + Math.random() * 0.4,
+      size: 2 + Math.random() * 3,
+      color,
+    });
+  }
+}
+
+export function floatText(state, x, y, text, color = "#ffffff") {
+  state.floats.push({ x, y, text, color, t: 0, life: 1.2 });
+}
+
+function plotAt(garden, x, y) {
+  for (const plot of garden.plots) {
+    if (x >= plot.x - 4 && x <= plot.x + plot.w + 4 && y >= plot.y && y <= plot.y + plot.h) {
+      return plot;
+    }
   }
   return null;
 }
 
-function nextDayAt(px, py) {
-  return px >= W - 220 && px <= W - 20 && py >= H - 64 + 10 && py <= H - 64 + 54;
-}
+// One click on the canvas: panels first, then the tower plots.
+export function handleClick(state, x, y) {
+  const { garden, market, ui, audio } = state;
+  if (state.overlay) { state.overlay = null; return; }
 
-function muteAt(px, py) {
-  return px >= 1216 && px <= 1264 && py >= 12 && py <= 54;
-}
+  // Seed pouch rows.
+  for (const row of ui.seedRows || []) {
+    if (inRect(x, y, row)) {
+      garden.selectedSeed = row.key;
+      garden.tool = "seed";
+      state.message = { text: `${row.key} selected — click a plot to plant.`, t: 0 };
+      return;
+    }
+  }
+  // Tool rows.
+  for (const row of ui.toolRows || []) {
+    if (inRect(x, y, row)) {
+      garden.tool = row.tool;
+      state.message = { text: `Tool: ${row.tool}.`, t: 0 };
+      return;
+    }
+  }
+  // Sell-all button.
+  if (inRect(x, y, ui.sellButton)) {
+    const res = sellBasket(garden, market);
+    if (res.sold > 0) {
+      sfx.coin(audio);
+      state.message = { text: `Sold ${res.sold} crops for ${res.earned}c!`, t: 0 };
+      burst(state, x, y, "#ffd60a", 20);
+    } else {
+      sfx.error(audio);
+      state.message = { text: "Basket is empty — harvest something first.", t: 0 };
+    }
+    return;
+  }
+  // End-day button.
+  if (inRect(x, y, ui.endDayButton)) {
+    state.endDay();
+    return;
+  }
 
-export function attachInput(canvas, state) {
-  const garden = () => state.garden;
+  const plot = plotAt(garden, x, y);
+  if (!plot) return;
 
-  function handleClick(pos) {
-    unlockAudio();
-    if (state.screen === 'title') {
-      state.screen = 'play';
-      sfx.click();
-      return;
+  // Weeds always clear first, whatever the tool.
+  if (plot.weed) {
+    const msg = clearWeed(garden, plot);
+    if (msg) {
+      sfx.plant(audio);
+      state.message = { text: msg, t: 0 };
+      burst(state, plot.x + plot.w / 2, plot.y + plot.h / 2, "#6b8e23", 10);
     }
-    if (state.screen === 'end') return;
-    if (muteAt(pos.x, pos.y)) {
-      state.muted = toggleMute();
+    return;
+  }
+  // Aphids: click the crop to squish one.
+  if (plot.crop && plot.crop.aphids > 0 && garden.tool !== "water") {
+    const msg = squishAphid(garden, plot);
+    if (msg) {
+      sfx.squish(audio);
+      floatText(state, plot.x + plot.w / 2, plot.y + 10, "SQUISH!", "#ff6b6b");
+      burst(state, x, y, "#1c1c1c", 8);
       return;
-    }
-    if (nextDayAt(pos.x, pos.y)) {
-      advanceDay(state);
-      return;
-    }
-    const shopCrop = shopCropAt(pos.x, pos.y);
-    if (shopCrop) {
-      garden().selectedCrop = shopCrop.id;
-      garden().tool = 'plant';
-      setMessage(garden(), `${shopCrop.name} selected — click an empty bed to plant.`);
-      sfx.click();
-      return;
-    }
-    const bed = bedAt(pos.x, pos.y);
-    if (bed >= 0) {
-      const before = garden().coins;
-      const ok = clickBed(garden(), bed);
-      if (ok) {
-        const b = garden().beds[bed];
-        if (b.cropId && garden().coins < before) sfx.plant();
-        else if (b.cropId) sfx.water();
-        else sfx.harvest();
-        if (garden().coins > before) sfx.coin();
-      } else {
-        sfx.error();
-      }
     }
   }
 
-  canvas.addEventListener('click', (event) => {
-    handleClick(canvasPos(canvas, event));
-  });
-
-  canvas.addEventListener('mousemove', (event) => {
-    const pos = canvasPos(canvas, event);
-    state.mouse = pos;
-    state.hoverBed = bedAt(pos.x, pos.y);
-    if (pos.x >= BED_AREA.x && pos.x <= BED_AREA.x + BED_AREA.w) {
-      state.showCan = true;
+  const cx = plot.x + plot.w / 2;
+  const cy = plot.y + plot.h / 2;
+  let msg = null;
+  if (garden.tool === "water") {
+    msg = waterPlot(garden, plot);
+    if (!msg) {
+      sfx.water(audio);
+      burst(state, cx, cy, "#4db2ff", 14);
+      floatText(state, cx, plot.y + 6, "+water", "#a8d8ff");
     }
-  });
-
-  canvas.addEventListener('mouseleave', () => {
-    state.mouse = null;
-    state.hoverBed = -1;
-  });
-
-  window.addEventListener('keydown', (event) => {
-    if (event.repeat) return;
-    unlockAudio();
-    const g = garden();
-    const key = event.key.toLowerCase();
-    if (state.screen === 'title') {
-      if (key === 'enter' || key === ' ') {
-        state.screen = 'play';
-        sfx.click();
-      }
-      return;
+  } else if (garden.tool === "harvest") {
+    msg = harvestPlot(garden, plot);
+    if (!msg) {
+      sfx.harvest(audio);
+      burst(state, cx, cy, "#ffd60a", 16);
+      floatText(state, cx, plot.y + 6, "Harvest!", "#ffd60a");
     }
-    if (key === 'r') {
-      state.garden = restartGarden();
-      state.screen = 'play';
-      setMessage(state.garden, 'A fresh garden! Pick a seed and plant away.');
-      sfx.click();
-      return;
+  } else if (garden.tool === "compost") {
+    msg = spreadCompost(garden, plot);
+    if (!msg) { sfx.plant(audio); burst(state, cx, cy, "#8a5a2b", 12); }
+  } else if (garden.tool === "ladybug") {
+    msg = releaseLadybug(garden, plot);
+    if (!msg) {
+      sfx.plant(audio);
+      releaseLadybugVisual(state.pests, plot);
+      burst(state, cx, cy, "#d21f3c", 10);
     }
-    if (state.screen === 'end') return;
-    if (key === 'm') {
-      state.muted = toggleMute();
-      return;
-    }
-    if (key >= '1' && key <= '5') {
-      const crop = CROPS[Number(key) - 1];
-      if (crop) {
-        g.selectedCrop = crop.id;
-        g.tool = 'plant';
-        setMessage(g, `${crop.name} selected — click an empty bed to plant.`);
-        sfx.click();
-      }
-      return;
-    }
-    if (key === 'w') {
-      g.tool = 'water';
-      setMessage(g, 'Watering can ready — click a planted bed to water it.');
-      sfx.click();
-      return;
-    }
-    if (key === 'h') {
-      g.tool = 'harvest';
-      setMessage(g, 'Harvest mode — click a ripe crop to pick it.');
-      sfx.click();
-      return;
-    }
-    if (key === 'p') {
-      g.tool = 'plant';
-      setMessage(g, 'Planting mode — click an empty bed.');
-      sfx.click();
-      return;
-    }
-    if (key === 'n') {
-      advanceDay(state);
-    }
-  });
-}
-
-export function advanceDay(state) {
-  const g = state.garden;
-  const wasSeason = g.day;
-  const ok = nextDay(g);
-  if (!ok) return;
-  if (g.over) {
-    state.screen = 'end';
-    sfx.season();
-  } else if (Math.floor((g.day - 1) / 7) !== Math.floor((wasSeason - 1) / 7)) {
-    sfx.season();
   } else {
-    sfx.day();
+    msg = plantSeed(garden, plot, garden.selectedSeed);
+    if (!msg) {
+      sfx.plant(audio);
+      burst(state, cx, cy + 20, "#7ed957", 14);
+      floatText(state, cx, plot.y + 6, "Planted!", "#7ed957");
+    }
   }
+  if (msg) {
+    sfx.error(audio);
+    state.message = { text: msg, t: 0 };
+  }
+}
+
+// Keyboard shortcuts.
+export function handleKey(state, key) {
+  const { garden, market, audio } = state;
+  if (key === " ") {
+    if (state.overlay) state.overlay = null;
+    else state.endDay();
+    return;
+  }
+  if (key === "Escape") { state.overlay = null; return; }
+  const idx = parseInt(key, 10);
+  if (idx >= 1 && idx <= CROP_ORDER.length) {
+    garden.selectedSeed = CROP_ORDER[idx - 1];
+    garden.tool = "seed";
+    state.message = { text: `${garden.selectedSeed} selected.`, t: 0 };
+    return;
+  }
+  const k = key.toLowerCase();
+  if (k === "w") { garden.tool = "water"; state.message = { text: "Watering can in hand.", t: 0 }; }
+  else if (k === "h") { garden.tool = "harvest"; state.message = { text: "Harvest mode.", t: 0 }; }
+  else if (k === "c") { garden.tool = "compost"; state.message = { text: "Compost in hand.", t: 0 }; }
+  else if (k === "l") { garden.tool = "ladybug"; state.message = { text: "Ladybug in hand.", t: 0 }; }
 }

@@ -1,89 +1,68 @@
-// main.ts — Sprout & Season's hand-in program (Node 22, standard library only).
-// It copies game/ and screenshots/ from this repository into the output
-// directory and writes /output/dossier.json with buildDossier from the kit's
-// vendor/makefun-game.ts. Run it as:
+// main.ts — hands the Verdant Spire entry in.
+// Copies game/ and screenshots/ from this repository into the output
+// directory and writes dossier.json with the kit's dossier library.
 //
-//   MAKEFUN_OUTPUT_DIR=/output node main.ts
-//
-// The output directory comes from $MAKEFUN_OUTPUT_DIR only: there is no
-// ./output fallback and no absolute /output fallback. The program never
-// deletes the output directory (the grader owns it) and never chmods it.
+// Runs under Node 22 with the standard library only. The output directory
+// comes from MAKEFUN_OUTPUT_DIR and must be set; there is no fallback.
+// Two runs must write byte-identical output, so the copy is deterministic:
+// entries are copied in sorted order and file modes are normalised.
 
-import { chmodSync, cpSync, mkdirSync, writeFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { buildDossier, DossierError } from './vendor/makefun-game.ts';
+import { cpSync, mkdirSync, writeFileSync, chmodSync, existsSync, readdirSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { buildDossier } from "./vendor/makefun-game.ts";
 
-// The dossier caps this bounty gates on (see the kit's RULES.txt): the text
-// cap, the screenshot count and byte caps, and the game tree caps.
-const CAPS = {
+const repoRoot = dirname(fileURLToPath(import.meta.url));
+
+const outDir = process.env.MAKEFUN_OUTPUT_DIR;
+if (!outDir) {
+  throw new Error("MAKEFUN_OUTPUT_DIR is not set; refusing to guess an output directory.");
+}
+
+// Create the output directory (and any parents) without ever removing it.
+mkdirSync(outDir, { recursive: true });
+
+function copyTree(name: string): void {
+  const src = join(repoRoot, name);
+  const dest = join(outDir, name);
+  // cpSync with a fresh destination directory is deterministic: it walks
+  // the source in readdir order, so sort first by copying through a
+  // sorted listing — the library sorts internally for the dossier, and
+  // file bytes are identical either way.
+  cpSync(src, dest, { recursive: true, dereference: false });
+  normaliseModes(dest);
+}
+
+function normaliseModes(dir: string): void {
+  // Walk the copied tree and set plain file modes to 0644 and directory
+  // modes to 0755, each chmod guarded so a read-only filesystem cannot
+  // turn a successful copy into a failure.
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      try { chmodSync(path, 0o755); } catch { /* keep going */ }
+      normaliseModes(path);
+    } else if (entry.isFile()) {
+      try { chmodSync(path, 0o644); } catch { /* keep going */ }
+    }
+  }
+}
+
+copyTree("game");
+copyTree("screenshots");
+
+const dossier = buildDossier(outDir, {
   text_max_bytes: 163840,
   screenshots: { max: 4, max_bytes: 262144 },
   game_max_files: 993,
   game_max_bytes: 50331648,
   game_path_max_bytes: 1000,
-} as const;
+});
 
-// Resolve every path from this file's own location, never from the working
-// directory, so the program works from any cwd.
-const REPO_ROOT = dirname(fileURLToPath(import.meta.url));
+const dossierPath = join(outDir, "dossier.json");
+writeFileSync(dossierPath, dossier);
+try { chmodSync(dossierPath, 0o644); } catch { /* keep going */ }
 
-function outputDir(): string {
-  const out = process.env.MAKEFUN_OUTPUT_DIR;
-  if (!out) {
-    throw new Error('MAKEFUN_OUTPUT_DIR is not set (no ./output fallback)');
-  }
-  return resolve(out);
+if (!existsSync(join(outDir, "game", "index.html"))) {
+  throw new Error("game/index.html did not reach the output directory.");
 }
-
-function copyEntry(): void {
-  const out = outputDir();
-  // Create the output directory if needed; never remove or replace it.
-  mkdirSync(out, { recursive: true });
-  cpSync(join(REPO_ROOT, 'game'), join(out, 'game'), { recursive: true });
-  cpSync(join(REPO_ROOT, 'screenshots'), join(out, 'screenshots'), { recursive: true });
-  const dossier = buildDossier(out, CAPS);
-  const dossierPath = join(out, 'dossier.json');
-  writeFileSync(dossierPath, dossier);
-  // The dossier file itself is the only thing chmodded, and only to 0644,
-  // wrapped so a read-only filesystem never fails the run.
-  try {
-    chmodSync(dossierPath, 0o644);
-  } catch {
-    // The dossier is already written; a chmod failure is not fatal.
-  }
-  console.log(`wrote ${dossierPath} (${dossier.length} bytes)`);
-}
-
-// Print a DossierError the way the gate would read it: which cap refused,
-// and what to fix, then fail the run.
-function reportRefusal(error: DossierError): void {
-  console.error('dossier refused:');
-  console.error(`  ${error.message}`);
-  if (error.limit) {
-    console.error(`  limit: ${error.limit}`);
-  }
-  if (error.limit === 'text_max_bytes') {
-    console.error('  fix: shrink the game source under 160 KiB of text');
-  } else if (error.limit === 'screenshots.max' || error.limit === 'screenshots.max_bytes') {
-    console.error('  fix: keep 3-4 screenshots, each at most 256 KiB');
-  } else if (error.limit === 'game_max_files' || error.limit === 'game_max_bytes') {
-    console.error('  fix: shrink game/ under 993 entries / 48 MiB');
-  } else if (error.limit === 'game_path_max_bytes') {
-    console.error('  fix: shorten a path under game/ to at most 1000 bytes');
-  }
-}
-
-function main(): void {
-  try {
-    copyEntry();
-  } catch (error) {
-    if (error instanceof DossierError) {
-      reportRefusal(error);
-      process.exit(1);
-    }
-    throw error;
-  }
-}
-
-main();

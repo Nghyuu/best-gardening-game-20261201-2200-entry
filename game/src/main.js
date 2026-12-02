@@ -1,55 +1,113 @@
-// main.js — bootstrap + game loop + state machine for Sprout & Season.
-// Loads the garden model, the renderer and the input, then runs the loop.
-// URL params (?shot=start|play|harvest|end&seed=1) render fixed states for
-// screenshots; with no params the game starts on its title screen.
+// main.js — boot and game loop for Verdant Spire.
+// Wires the garden, weather, pests, market, input, audio and renderer
+// together, and ends each day with a clean summary overlay.
 
-import { newGarden } from './garden.js';
-import { draw, W, H } from './render.js';
-import { attachInput } from './input.js';
-import { gardenForShot, shotParams } from './ui.js';
+import { createGarden, advanceDay, isMarketDay } from "./garden.js";
+import { createWeather, advanceWeather } from "./weather.js";
+import { createPests, spawnDailyPests, updateBees, updateLadybugs } from "./pests.js";
+import { createMarket, rollPrices } from "./market.js";
+import { createAudio, sfx } from "./audio.js";
+import { render } from "./render.js";
+import { handleClick, handleKey } from "./input.js";
+import { createUiState, applyShotHook } from "./ui.js";
 
-const canvas = document.getElementById('game');
-const ctx = canvas.getContext('2d');
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
 
-const params = shotParams();
-const hasShot = new URLSearchParams(window.location.search).has('shot');
-const start = hasShot ? gardenForShot(params.shot, params.seed) : { garden: newGarden(), screen: 'title' };
-
-// The one shared state object: garden model, screen, mouse and timing.
+// ---- whole-game state -----------------------------------------------------
 const state = {
-  garden: start.garden,
-  screen: start.screen,
-  mouse: null,
-  hoverBed: -1,
-  showCan: false,
-  muted: false,
-  t: 0,
+  garden: createGarden(),
+  weather: createWeather(),
+  pests: createPests(),
+  market: createMarket(),
+  audio: createAudio(),
+  ui: createUiState(),
+  particles: [],
+  floats: [],
+  message: { text: "Welcome to Verdant Spire! Pick a seed, click a plot to plant.", t: 0 },
+  overlay: null,
+  mouse: { x: 640, y: 360 },
+  endDay,
 };
 
-// In screenshot states the watering can should be visible in hand: park the
-// mouse over a planted bed so render.js draws the can with droplets.
-if (hasShot && params.shot === 'play') {
-  state.mouse = { x: 700, y: 400 };
-  state.hoverBed = 5;
-}
-if (hasShot && params.shot === 'harvest') {
-  // park over the empty bed so the ripe crops stay fully visible
-  state.mouse = { x: 1150, y: 560 };
-  state.hoverBed = 11;
+function endDay() {
+  const { garden, weather, market, audio } = state;
+  if (state.overlay && state.overlay.type === "day") return;
+  const report = advanceDay(garden, weather);
+  advanceWeather(weather);
+  const aphids = spawnDailyPests(garden, weather);
+  if (aphids > 0) {
+    report.aphids = aphids;
+  }
+  if (isMarketDay(garden)) {
+    rollPrices(market);
+    sfx.market(audio);
+    state.overlay = { type: "market" };
+  } else {
+    sfx.dayEnd(audio);
+    state.overlay = { type: "day", report };
+  }
+  state.message = { text: "", t: 99 };
 }
 
-attachInput(canvas, state);
+// ---- input wiring ---------------------------------------------------------
+function canvasPos(evt) {
+  const rect = canvas.getBoundingClientRect();
+  return {
+    x: (evt.clientX - rect.left) * (canvas.width / rect.width),
+    y: (evt.clientY - rect.top) * (canvas.height / rect.height),
+  };
+}
 
+canvas.addEventListener("mousemove", (evt) => {
+  state.mouse = canvasPos(evt);
+});
+
+canvas.addEventListener("click", (evt) => {
+  const pos = canvasPos(evt);
+  handleClick(state, pos.x, pos.y);
+});
+
+window.addEventListener("keydown", (evt) => {
+  if (evt.key === " " ) evt.preventDefault();
+  handleKey(state, evt.key);
+});
+
+// ---- frame loop -----------------------------------------------------------
 let last = performance.now();
+
 function frame(now) {
-  const dt = now - last;
+  const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
-  state.t += dt;
-  ctx.clearRect(0, 0, W, H);
-  draw(ctx, state);
+
+  updateBees(state.pests, state.garden, dt);
+  updateLadybugs(state.pests, state.garden, dt);
+
+  for (const p of state.particles) {
+    p.t += dt;
+    p.x += p.vx * dt;
+    p.y += p.vy * dt;
+    p.vy += 120 * dt;
+  }
+  state.particles = state.particles.filter((p) => p.t < p.life);
+
+  for (const f of state.floats) f.t += dt;
+  state.floats = state.floats.filter((f) => f.t < f.life);
+
+  if (state.message) state.message.t += dt;
+
+  render(ctx, state);
   requestAnimationFrame(frame);
 }
-requestAnimationFrame(frame);
 
-// Expose the state for debugging / automated play-tests.
-window.__sprout = state;
+// Screenshot debug hook: ?shot=cover|planting|market|season pre-seeds a scene.
+applyShotHook(state);
+
+// Expose a tiny handle so automated play-tests can poke the game.
+window.__verdant = {
+  state,
+  endDay,
+  click: (x, y) => handleClick(state, x, y),
+};
+
+requestAnimationFrame(frame);
