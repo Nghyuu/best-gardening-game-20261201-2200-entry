@@ -1,113 +1,69 @@
-// main.js — boot and game loop for Verdant Spire.
-// Wires the garden, weather, pests, market, input, audio and renderer
-// together, and ends each day with a clean summary overlay.
+// Wild Meadow — main: the game loop, canvas wiring and shot poses.
+// One job: start the world, run frames, and hand input to the right place.
 
-import { createGarden, advanceDay, isMarketDay } from "./garden.js";
-import { createWeather, advanceWeather } from "./weather.js";
-import { createPests, spawnDailyPests, updateBees, updateLadybugs } from "./pests.js";
-import { createMarket, rollPrices } from "./market.js";
-import { createAudio, sfx } from "./audio.js";
-import { render } from "./render.js";
-import { handleClick, handleKey } from "./input.js";
-import { createUiState, applyShotHook } from "./ui.js";
+import { CANVAS_W, CANVAS_H } from './config.js';
+import { newWorld, bloomCount } from './world.js';
+import { render } from './render.js';
+import { handleClick, handleKey } from './input.js';
+import { unlockAudio, setBeeHum } from './audio.js';
+import { applyShot } from './shots.js';
 
-const canvas = document.getElementById("game");
-const ctx = canvas.getContext("2d");
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+canvas.width = CANVAS_W;
+canvas.height = CANVAS_H;
 
-// ---- whole-game state -----------------------------------------------------
-const state = {
-  garden: createGarden(),
-  weather: createWeather(),
-  pests: createPests(),
-  market: createMarket(),
-  audio: createAudio(),
-  ui: createUiState(),
-  particles: [],
-  floats: [],
-  message: { text: "Welcome to Verdant Spire! Pick a seed, click a plot to plant.", t: 0 },
-  overlay: null,
-  mouse: { x: 640, y: 360 },
-  endDay,
-};
+const params = new URLSearchParams(window.location.search);
+const seedParam = Number(params.get('seed'));
+const world = newWorld(Number.isFinite(seedParam) ? seedParam : 20261202);
 
-function endDay() {
-  const { garden, weather, market, audio } = state;
-  if (state.overlay && state.overlay.type === "day") return;
-  const report = advanceDay(garden, weather);
-  advanceWeather(weather);
-  const aphids = spawnDailyPests(garden, weather);
-  if (aphids > 0) {
-    report.aphids = aphids;
-  }
-  if (isMarketDay(garden)) {
-    rollPrices(market);
-    sfx.market(audio);
-    state.overlay = { type: "market" };
-  } else {
-    sfx.dayEnd(audio);
-    state.overlay = { type: "day", report };
-  }
-  state.message = { text: "", t: 99 };
-}
+const mouse = { x: null, y: null };
 
-// ---- input wiring ---------------------------------------------------------
-function canvasPos(evt) {
+function canvasPoint(e) {
   const rect = canvas.getBoundingClientRect();
   return {
-    x: (evt.clientX - rect.left) * (canvas.width / rect.width),
-    y: (evt.clientY - rect.top) * (canvas.height / rect.height),
+    x: ((e.clientX - rect.left) / rect.width) * CANVAS_W,
+    y: ((e.clientY - rect.top) / rect.height) * CANVAS_H,
   };
 }
 
-canvas.addEventListener("mousemove", (evt) => {
-  state.mouse = canvasPos(evt);
+canvas.addEventListener('mousemove', (e) => {
+  const p = canvasPoint(e);
+  mouse.x = p.x;
+  mouse.y = p.y;
 });
-
-canvas.addEventListener("click", (evt) => {
-  const pos = canvasPos(evt);
-  handleClick(state, pos.x, pos.y);
+canvas.addEventListener('mouseleave', () => {
+  mouse.x = null;
+  mouse.y = null;
 });
-
-window.addEventListener("keydown", (evt) => {
-  if (evt.key === " " ) evt.preventDefault();
-  handleKey(state, evt.key);
+canvas.addEventListener('mousedown', (e) => {
+  unlockAudio();
+  const p = canvasPoint(e);
+  handleClick(world, p.x, p.y);
 });
+window.addEventListener('keydown', (e) => {
+  if (e.key === ' ') e.preventDefault();
+  unlockAudio();
+  handleKey(world, e.key);
+});
+window.addEventListener('pointerdown', unlockAudio, { once: true });
 
-// ---- frame loop -----------------------------------------------------------
-let last = performance.now();
+// Screenshot poses: ?shot=cover|sow|bloom|dusk sets the world up before the first frame.
+const shot = params.get('shot');
+if (shot) applyShot(world, shot);
 
-function frame(now) {
-  const dt = Math.min(0.1, (now - last) / 1000);
-  last = now;
+// Expose the world for play-testing and for the screenshot driver.
+window.__meadow = { world, applyShot };
 
-  updateBees(state.pests, state.garden, dt);
-  updateLadybugs(state.pests, state.garden, dt);
-
-  for (const p of state.particles) {
-    p.t += dt;
-    p.x += p.vx * dt;
-    p.y += p.vy * dt;
-    p.vy += 120 * dt;
+let lastHum = false;
+function frame(t) {
+  const blooms = bloomCount(world);
+  const hum = blooms > 0 && !world.muted;
+  if (hum !== lastHum) {
+    setBeeHum(hum);
+    lastHum = hum;
   }
-  state.particles = state.particles.filter((p) => p.t < p.life);
-
-  for (const f of state.floats) f.t += dt;
-  state.floats = state.floats.filter((f) => f.t < f.life);
-
-  if (state.message) state.message.t += dt;
-
-  render(ctx, state);
+  render(ctx, world, t, mouse);
   requestAnimationFrame(frame);
 }
-
-// Screenshot debug hook: ?shot=cover|planting|market|season pre-seeds a scene.
-applyShotHook(state);
-
-// Expose a tiny handle so automated play-tests can poke the game.
-window.__verdant = {
-  state,
-  endDay,
-  click: (x, y) => handleClick(state, x, y),
-};
-
 requestAnimationFrame(frame);

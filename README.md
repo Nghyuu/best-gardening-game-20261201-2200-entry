@@ -1,28 +1,47 @@
-# Verdant Spire — Best Gardening Game
+# Wild Meadow — a wildflower gardening game
 
-A vertical tower greenhouse gardening game: climb the trellis terraces, grow beans, peas, tomatoes and grapes upward, tend root crops in the ground beds, keep the water tank full, compost the weeds, welcome the bees, squish the aphids, and sell the harvest on Market Day.
-
-[![make.fun](https://make.fun/badge/best-gardening-game-20261201-2200.svg)](https://make.fun/bounty/best-gardening-game-20261201-2200)
+[![bounty](https://make.fun/badge/best-gardening-game-20261201-2200.svg)](https://make.fun/bounty/best-gardening-game-20261201-2200)
 [![rank](https://make.fun/badge/best-gardening-game-20261201-2200/Nghyuu/best-gardening-game-20261201-2200-entry/rank.svg)](https://make.fun/bounty/best-gardening-game-20261201-2200)
 [![reward](https://make.fun/badge/best-gardening-game-20261201-2200/Nghyuu/best-gardening-game-20261201-2200-entry/reward.svg)](https://make.fun/bounty/best-gardening-game-20261201-2200)
 
+Restore a wildflower meadow, one plot at a time. Sow native wildflowers on a
+12-plot meadow, water them, pull the invasive weeds that spread to neighbouring
+plots, and welcome the bees and butterflies that visit your blooms and boost
+growth nearby. Rain and soil richness carry between days, and a four-season
+calendar (Spring, Summer, Autumn, Winter — seven days each) favours a different
+flower every season, so every sowing is a real choice between what grows now
+and what the season rewards. Reach 100% meadow health to restore the meadow.
+
 ## How to play
 
-- Pick a seed from the seed pouch (keys 1–6), click a plot to plant.
-- Water with the watering can (W) — the can stays in hand while you water.
-- Crops grow through five visible stages; harvest ripe crops (H) into the basket.
-- Every 7th day is Market Day: sell the harvest at that day's prices for coins.
-- Keep the rain barrel full, compost weeds into fertiliser, let bees pollinate, and watch the 3-day forecast — storms batter unprotected vines.
-- Seasons change what grows best. Space ends the day.
+- **Sow** — pick a seed from the seed pouch (keys 1–4), click a plot.
+  Cornflower blooms in 2 days, poppy in 3, foxglove in 5, lupine in 7.
+- **Water** — take the watering can (W), click a plot. Damp soil grows faster;
+  rain waters everything for free.
+- **Harvest** — take the basket (H), click a ripe bloom. A harvest earns a
+  bloom for the basket and a seed of the same flower back.
+- **Pull weeds** — take the puller (P), click a weed. Weeds choke growth and
+  spread to neighbours overnight.
+- **End Day** — Space, or the End Day button. Each dusk brings a summary:
+  blooms opened, pollinators hosted, weeds, and meadow health.
 
-## Layout
+## Details
 
-- `main.ts` — the entrypoint: copies `game/` and `screenshots/` to `$MAKEFUN_OUTPUT_DIR` and writes `dossier.json` with `buildDossier`.
-- `game/` — the playable game as static files (Canvas 2D, vanilla JS, no network).
-- `screenshots/` — real renders of the game.
-- `vendor/makefun-game.ts` — the kit's dossier library, unchanged.
-- `serve.ts` — serves `game/` locally for play-testing.
+- Canvas 2D, vanilla JavaScript, zero assets and zero network requests.
+  Every sound (sow rustle, water trickle, bloom chime, bee hum) is
+  synthesised live with WebAudio.
+- Open `game/index.html` in desktop Chrome and play. Screenshot poses are
+  available as `?shot=cover|sow|bloom|dusk`.
 
-## License
+## Files
 
-MIT — see `LICENSE`.
+- `game/index.html` — the page that loads the game.
+- `game/src/config.js` — flowers, seasons, tuning, screen layout.
+- `game/src/world.js` — plots, moisture, inventory, days, weeds, pollinators.
+- `game/src/input.js` — mouse and keyboard.
+- `game/src/render.js` — all canvas drawing.
+- `game/src/main.js` — game loop and wiring.
+- `game/src/audio.js` — WebAudio synth sound effects.
+- `game/src/shots.js` — screenshot pose presets.
+- `main.ts` — copies `game/` and `screenshots/` to the output directory and
+  writes `dossier.json` with the vendored make.fun library.
